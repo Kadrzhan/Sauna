@@ -24,6 +24,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .col{position:relative;height:1152px;border-left:1px solid var(--line);background:repeating-linear-gradient(var(--card) 0 47px,var(--line) 47px 48px);cursor:cell}
 .bk{position:absolute;left:3px;right:3px;border-radius:8px;overflow:hidden;color:#fff;font-size:12px;cursor:pointer;box-shadow:0 1px 3px #0003;touch-action:none}
 .bk b{display:block;padding:3px 6px;background:#0003}.bk span{display:block;padding:3px 6px}
+.bk.came{outline:3px solid #2e9e5b;outline-offset:-3px}.bk.no{opacity:.55;background-image:repeating-linear-gradient(45deg,#0000 0 8px,#0003 8px 16px)}.bk.cancel{opacity:.35}.bk.cancel span{text-decoration:line-through}
 .rz{position:absolute;left:0;right:0;bottom:0;height:12px;cursor:ns-resize;background:#0004;text-align:center;line-height:6px;font-size:10px}
 .ov{position:fixed;inset:0;background:#0007;display:flex;align-items:center;justify-content:center;z-index:20;padding:12px}
 .md{background:var(--card);border-radius:14px;padding:18px;width:100%;max-width:380px;max-height:92vh;overflow:auto}
@@ -60,7 +61,8 @@ const POINTS = {
 };
 const ROLES = {owner: ["sauna","dacha"], sales: ["sauna","dacha"], sauna: ["sauna"], dacha: ["dacha"]};
 const COLORS = ["var(--b1)","var(--b2)","var(--b3)"];
-const PX = 48 / 60; // px per minute
+const PX = 48 / 60;
+const STAT = {wait:["⏳","Ожидается"], came:["✅","Приехал"], no:["❌","Не пришёл"], cancel:["🚫","Отменён"]}; // px per minute
 
 const $ = document.getElementById("app");
 function showErr(t){$.style.display="";$.innerHTML='<div class="center"><h1>Ошибка</h1><p style="word-break:break-word">'+String(t).replace(/</g,"&lt;")+'</p><button class="btn pri" onclick="location.reload()">Обновить</button></div>'}
@@ -170,8 +172,8 @@ function draw(){
   units.forEach((u,i)=>{
     h+=`<div class="col" data-u="${u.id}">`;
     S.bks.filter(b=>b.unit===u.id).forEach(b=>{
-      h+=`<div class="bk" data-id="${b.id}" style="top:${b.start*PX}px;height:${b.dur*PX-2}px;background:${COLORS[i%3]}">
-      <b>${hm(b.start)}–${hm(b.start+b.dur)}</b><span>${esc(b.name)}<br>${esc(b.phone)}<br><i>${esc(b.note)}</i></span><div class="rz">⋯</div></div>`});
+      h+=`<div class="bk ${b.status||"wait"}" data-id="${b.id}" style="top:${b.start*PX}px;height:${b.dur*PX-2}px;background:${COLORS[i%3]}">
+      <b>${STAT[b.status||"wait"][0]} ${hm(b.start)}–${hm(b.start+b.dur)}</b><span>${esc(b.name)}<br>${esc(b.phone)}<br><i>${esc(b.note)}</i></span><div class="rz">⋯</div></div>`});
     h+=`</div>`});
   w.innerHTML=h+"</div>";w.scrollTop=keepTop||(S.date===today()?Math.max(0,new Date().getHours()-1)*48:7*48);
   w.querySelectorAll(".col").forEach(c=>c.onclick=e=>{
@@ -195,7 +197,7 @@ function draw(){
   });
 }
 function clash(unit,start,dur,skip){
-  return S.bks.some(b=>b.unit===unit&&b.id!==skip&&start<b.start+b.dur&&b.start<start+dur);
+  return S.bks.some(b=>b.unit===unit&&b.id!==skip&&b.status!=="cancel"&&start<b.start+b.dur&&b.start<start+dur);
 }
 
 // ---------- форма брони ----------
@@ -208,6 +210,8 @@ function form(b){
   <label>Кабинка</label><select id="u">${units.map(u=>`<option value="${u.id}" ${u.id===b.unit?"selected":""}>${u.name} ${u.type}</option>`).join("")}</select>
   <label>Начало</label><select id="s">${starts}</select>
   <label>Длительность (макс. 15 ч)</label><select id="d">${durs}</select>
+  ${isNew?"":'<div class="row" style="margin:0 0 6px"><button class="btn" id="qc" style="color:#2e9e5b">✅ Приехал</button><button class="btn" id="qn" style="color:#c0392b">❌ Не пришёл</button></div>'}
+  <label>Статус</label><select id="st">${Object.entries(STAT).map(([k,v])=>`<option value="${k}" ${k===(b.status||"wait")?"selected":""}>${v[0]} ${v[1]}</option>`).join("")}</select>
   <label>Имя</label><input id="n" value="${esc(b.name)}">
   <label>Телефон</label><input id="p" type="tel" value="${esc(b.phone)}">
   <label>Заметка</label><textarea id="t" rows="2">${esc(b.note)}</textarea>
@@ -216,10 +220,14 @@ function form(b){
   document.body.appendChild(m);
   const q=s=>m.querySelector(s);
   q("#x").onclick=()=>m.remove();
+  if(!isNew){
+    const quick=st=>async()=>{await db.collection("bookings").doc(b.id).update({status:st});m.remove()};
+    q("#qc").onclick=quick("came");q("#qn").onclick=quick("no");
+  }
   if(!isNew)q("#del").onclick=async()=>{if(confirm("Удалить запись?")){await db.collection("bookings").doc(b.id).delete();m.remove()}};
   q("#ok").onclick=async()=>{
     const d={point:S.point,date:S.date,unit:q("#u").value,start:+q("#s").value,dur:+q("#d").value,
-      name:q("#n").value.trim(),phone:q("#p").value.trim(),note:q("#t").value.trim()};
+      status:q("#st").value,name:q("#n").value.trim(),phone:q("#p").value.trim(),note:q("#t").value.trim()};
     if(d.start+d.dur>1440)return q("#e").textContent="Бронь не должна выходить за 24:00 — разбейте на два дня";
     if(clash(d.unit,d.start,d.dur,b.id))return q("#e").textContent="Это время уже занято в этой кабинке";
     const ref=db.collection("bookings");
