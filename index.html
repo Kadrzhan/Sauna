@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Запись — Сауна</title>
+<style>
+:root{--bg:#f4efe8;--card:#fffdf9;--ink:#2b2118;--mut:#8a7b6b;--line:#e3d9cc;--acc:#b5532a;--acc2:#7a3419;--b1:#c8693a;--b2:#3f7d6e;--b3:#6b5b95}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1713;--card:#262019;--ink:#f1e8dc;--mut:#a39482;--line:#3a3128;--acc:#e0764a;--acc2:#f0a07c}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column}
+button,input,select,textarea{font:inherit;color:inherit}
+.top{display:flex;gap:8px;align-items:center;padding:10px 12px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs{display:flex;gap:4px}
+.tab,.btn{border:1px solid var(--line);background:var(--card);padding:7px 12px;border-radius:8px;cursor:pointer}
+.tab.on,.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.sp{flex:1}.date{font-weight:600;min-width:120px;text-align:center}
+#wrap{flex:1;overflow:auto;position:relative}
+.grid{display:grid;min-width:100%}
+.hd{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:8px 4px;text-align:center;font-weight:600}
+.hd small{display:block;font-weight:400;color:var(--mut);font-size:11px}
+.tc{position:sticky;left:0;z-index:4;background:var(--card);border-right:1px solid var(--line)}
+.tc div{height:48px;font-size:11px;color:var(--mut);padding:2px 6px;border-top:1px solid var(--line)}
+.col{position:relative;height:1152px;border-left:1px solid var(--line);background:repeating-linear-gradient(var(--card) 0 47px,var(--line) 47px 48px);cursor:cell}
+.bk{position:absolute;left:3px;right:3px;border-radius:8px;overflow:hidden;color:#fff;font-size:12px;cursor:pointer;box-shadow:0 1px 3px #0003;touch-action:none}
+.bk b{display:block;padding:3px 6px;background:#0003}.bk span{display:block;padding:3px 6px}
+.rz{position:absolute;left:0;right:0;bottom:0;height:12px;cursor:ns-resize;background:#0004;text-align:center;line-height:6px;font-size:10px}
+.ov{position:fixed;inset:0;background:#0007;display:flex;align-items:center;justify-content:center;z-index:20;padding:12px}
+.md{background:var(--card);border-radius:14px;padding:18px;width:100%;max-width:380px;max-height:92vh;overflow:auto}
+.md h3{margin:0 0 12px;font-family:Georgia,serif}
+.md label{display:block;font-size:12px;color:var(--mut);margin:10px 0 3px}
+.md input,.md select,.md textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.row{display:flex;gap:8px;margin-top:14px}.row .btn{flex:1}
+.err{color:#c0392b;font-size:13px;margin-top:8px}
+.center{margin:auto;max-width:340px;padding:24px;text-align:center}
+.center h1{font-family:Georgia,serif;color:var(--acc)}
+.center input{width:100%;padding:10px;margin:8px 0;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+// ===== 1. ВСТАВЬТЕ СЮДА ВАШ FIREBASE CONFIG =====
+const firebaseConfig = {
+  apiKey: "ВСТАВЬТЕ",
+  authDomain: "ВСТАВЬТЕ",
+  projectId: "ВСТАВЬТЕ",
+  appId: "ВСТАВЬТЕ"
+};
+// ================================================
+
+const POINTS = {
+  sauna: {name: "Сауна (центр)", units: [1,2,3,4,5,6,7,8,9,10].map(n => ({id: "k" + n, name: "№" + n,
+    type: [1,2,4,5].includes(n) ? "малая" : [3,6].includes(n) ? "средний зал" : "VIP"}))},
+  dacha: {name: "Дача", units: [1,2,3].map(n => ({id: "d" + n, name: "Дом " + n, type: ""}))}
+};
+const ROLES = {owner: ["sauna","dacha"], sales: ["sauna","dacha"], sauna: ["sauna"], dacha: ["dacha"]};
+const COLORS = ["var(--b1)","var(--b2)","var(--b3)"];
+const PX = 48 / 60; // px per minute
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+const $ = document.getElementById("app");
+const S = {role: null, point: null, date: today(), bks: [], unsub: null};
+
+function today(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function shift(s,n){const d=new Date(s+"T12:00");d.setDate(d.getDate()+n);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function fmtDate(s){return new Date(s+"T12:00").toLocaleDateString("ru-RU",{weekday:"short",day:"numeric",month:"long"})}
+function hm(m){return String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0")}
+function esc(t){return String(t||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+
+// ---------- вход по коду ----------
+async function start(){
+  const snap = await db.collection("config").doc("codes").get().catch(e=>({err:e}));
+  if(snap.err){$.innerHTML='<div class="center"><h1>Ошибка</h1><p>Не удалось подключиться к Firebase. Проверьте config и правила базы.</p></div>';return}
+  if(!snap.exists) return setupCodes(true);
+  const codes = snap.data();
+  const saved = localStorage.getItem("code");
+  const role = saved && Object.keys(ROLES).find(r => codes[r] && codes[r] === saved);
+  if(role) return enter(role);
+  login(codes);
+}
+function login(codes,msg){
+  $.innerHTML=`<div class="center"><h1>Сауна</h1><p>Введите код доступа</p>
+  <input id="c" type="password" placeholder="Код" autofocus><div class="err">${msg||""}</div>
+  <button class="btn pri" style="width:100%" id="go">Войти</button></div>`;
+  const go=()=>{const v=document.getElementById("c").value.trim();
+    const role=Object.keys(ROLES).find(r=>codes[r]&&codes[r]===v);
+    if(!role)return login(codes,"Неверный код");
+    localStorage.setItem("code",v);enter(role)};
+  document.getElementById("go").onclick=go;
+  document.getElementById("c").onkeydown=e=>e.key==="Enter"&&go();
+}
+async function setupCodes(first){
+  const cur = first ? {} : (await db.collection("config").doc("codes").get()).data();
+  const f=(k,l)=>`<label>${l}</label><input id="k_${k}" value="${esc(cur[k]||"")}">`;
+  const m=document.createElement("div");m.className="ov";
+  m.innerHTML=`<div class="md"><h3>${first?"Первый запуск: задайте коды":"Коды доступа"}</h3>
+  ${f("owner","Владелец (всё + настройка кодов)")}${f("sales","Продажи / начальник (обе точки)")}${f("sauna","Сотрудники сауны")}${f("dacha","Сотрудники дачи")}
+  <div class="err" id="e"></div><div class="row">${first?"":'<button class="btn" id="x">Отмена</button>'}<button class="btn pri" id="ok">Сохранить</button></div></div>`;
+  document.body.appendChild(m);
+  if(!first)m.querySelector("#x").onclick=()=>m.remove();
+  m.querySelector("#ok").onclick=async()=>{
+    const d={};for(const k of Object.keys(ROLES))d[k]=m.querySelector("#k_"+k).value.trim();
+    if(Object.values(d).some(v=>v.length<4))return m.querySelector("#e").textContent="Каждый код — минимум 4 символа";
+    if(new Set(Object.values(d)).size<4)return m.querySelector("#e").textContent="Коды должны быть разные";
+    await db.collection("config").doc("codes").set(d);
+    localStorage.setItem("code",d.owner);m.remove();enter("owner")};
+}
+
+// ---------- основной экран ----------
+function enter(role){
+  S.role=role;S.point=ROLES[role][0];render();subscribe();
+}
+function subscribe(){
+  if(S.unsub)S.unsub();
+  S.unsub=db.collection("bookings").where("point","==",S.point).where("date","==",S.date)
+    .onSnapshot(s=>{S.bks=s.docs.map(d=>({id:d.id,...d.data()}));draw()},e=>alert("Ошибка чтения: "+e.message));
+}
+function render(){
+  const pts=ROLES[S.role];
+  $.style.display="contents";
+  $.innerHTML=`<div class="top">
+    <div class="tabs">${pts.length>1?pts.map(p=>`<button class="tab ${p===S.point?"on":""}" data-p="${p}">${POINTS[p].name}</button>`).join(""):`<b>${POINTS[pts[0]].name}</b>`}</div>
+    <div class="sp"></div>
+    <button class="btn" id="pv">←</button><div class="date">${fmtDate(S.date)}</div><button class="btn" id="nx">→</button>
+    <button class="btn" id="td">Сегодня</button>
+    ${S.role==="owner"?'<button class="btn" id="cd">⚙ Коды</button>':""}
+    <button class="btn" id="lo">Выйти</button></div><div id="wrap"></div>`;
+  $.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{S.point=b.dataset.p;render();subscribe()});
+  const nav=n=>{S.date=n;render();subscribe()};
+  $.querySelector("#pv").onclick=()=>nav(shift(S.date,-1));
+  $.querySelector("#nx").onclick=()=>nav(shift(S.date,1));
+  $.querySelector("#td").onclick=()=>nav(today());
+  $.querySelector("#lo").onclick=()=>{localStorage.removeItem("code");if(S.unsub)S.unsub();$.style.display="";start()};
+  const cd=$.querySelector("#cd");if(cd)cd.onclick=()=>setupCodes(false);
+  draw();
+}
+function draw(){
+  const w=document.getElementById("wrap");if(!w)return;
+  const units=POINTS[S.point].units;
+  const keepTop=w.scrollTop;
+  let h=`<div class="grid" style="grid-template-columns:48px repeat(${units.length},minmax(110px,1fr))"><div class="hd tc" style="z-index:6"></div>`;
+  units.forEach(u=>h+=`<div class="hd">${u.name}<small>${u.type}</small></div>`);
+  h+=`<div class="tc">${Array.from({length:24},(_,i)=>`<div>${String(i).padStart(2,"0")}:00</div>`).join("")}</div>`;
+  units.forEach((u,i)=>{
+    h+=`<div class="col" data-u="${u.id}">`;
+    S.bks.filter(b=>b.unit===u.id).forEach(b=>{
+      h+=`<div class="bk" data-id="${b.id}" style="top:${b.start*PX}px;height:${b.dur*PX-2}px;background:${COLORS[i%3]}">
+      <b>${hm(b.start)}–${hm(b.start+b.dur)}</b><span>${esc(b.name)}<br>${esc(b.phone)}<br><i>${esc(b.note)}</i></span><div class="rz">⋯</div></div>`});
+    h+=`</div>`});
+  w.innerHTML=h+"</div>";w.scrollTop=keepTop||(S.date===today()?Math.max(0,new Date().getHours()-1)*48:7*48);
+  w.querySelectorAll(".col").forEach(c=>c.onclick=e=>{
+    if(e.target!==c)return;
+    const y=e.clientY-c.getBoundingClientRect().top;
+    form({unit:c.dataset.u,start:Math.min(1425,Math.floor(y/PX/15)*15),dur:60})});
+  w.querySelectorAll(".bk").forEach(el=>{
+    const b=S.bks.find(x=>x.id===el.dataset.id);
+    el.onclick=e=>{if(e.target.classList.contains("rz"))return;form(b)};
+    const rz=el.querySelector(".rz");
+    rz.onpointerdown=e=>{
+      e.preventDefault();e.stopPropagation();rz.setPointerCapture(e.pointerId);
+      const y0=e.clientY;let nd=b.dur;
+      rz.onpointermove=ev=>{nd=Math.round((b.dur+(ev.clientY-y0)/PX)/15)*15;
+        nd=Math.max(15,Math.min(900,1440-b.start,nd));el.style.height=(nd*PX-2)+"px";el.firstChild.textContent=hm(b.start)+"–"+hm(b.start+nd)};
+      rz.onpointerup=async()=>{rz.onpointermove=rz.onpointerup=null;
+        if(nd===b.dur)return;
+        if(clash(b.unit,b.start,nd,b.id)){alert("Время пересекается с другой бронью");return draw()}
+        await db.collection("bookings").doc(b.id).update({dur:nd})};
+    };
+  });
+}
+function clash(unit,start,dur,skip){
+  return S.bks.some(b=>b.unit===unit&&b.id!==skip&&start<b.start+b.dur&&b.start<start+dur);
+}
+
+// ---------- форма брони ----------
+function form(b){
+  const units=POINTS[S.point].units,isNew=!b.id;
+  const starts=Array.from({length:96},(_,i)=>i*15).map(m=>`<option value="${m}" ${m===b.start?"selected":""}>${hm(m)}</option>`).join("");
+  const durs=Array.from({length:60},(_,i)=>(i+1)*15).map(m=>`<option value="${m}" ${m===b.dur?"selected":""}>${Math.floor(m/60)} ч ${m%60?m%60+" мин":""}</option>`).join("");
+  const m=document.createElement("div");m.className="ov";
+  m.innerHTML=`<div class="md"><h3>${isNew?"Новая запись":"Запись"} · ${fmtDate(S.date)}</h3>
+  <label>Кабинка</label><select id="u">${units.map(u=>`<option value="${u.id}" ${u.id===b.unit?"selected":""}>${u.name} ${u.type}</option>`).join("")}</select>
+  <label>Начало</label><select id="s">${starts}</select>
+  <label>Длительность (макс. 15 ч)</label><select id="d">${durs}</select>
+  <label>Имя</label><input id="n" value="${esc(b.name)}">
+  <label>Телефон</label><input id="p" type="tel" value="${esc(b.phone)}">
+  <label>Заметка</label><textarea id="t" rows="2">${esc(b.note)}</textarea>
+  <div class="err" id="e"></div>
+  <div class="row">${isNew?"":'<button class="btn" id="del" style="color:#c0392b">Удалить</button>'}<button class="btn" id="x">Отмена</button><button class="btn pri" id="ok">Сохранить</button></div></div>`;
+  document.body.appendChild(m);
+  const q=s=>m.querySelector(s);
+  q("#x").onclick=()=>m.remove();
+  if(!isNew)q("#del").onclick=async()=>{if(confirm("Удалить запись?")){await db.collection("bookings").doc(b.id).delete();m.remove()}};
+  q("#ok").onclick=async()=>{
+    const d={point:S.point,date:S.date,unit:q("#u").value,start:+q("#s").value,dur:+q("#d").value,
+      name:q("#n").value.trim(),phone:q("#p").value.trim(),note:q("#t").value.trim()};
+    if(d.start+d.dur>1440)return q("#e").textContent="Бронь не должна выходить за 24:00 — разбейте на два дня";
+    if(clash(d.unit,d.start,d.dur,b.id))return q("#e").textContent="Это время уже занято в этой кабинке";
+    const ref=db.collection("bookings");
+    try{isNew?await ref.add(d):await ref.doc(b.id).set(d);m.remove()}catch(e){q("#e").textContent="Ошибка: "+e.message}
+  };
+}
+start();
+</script>
+</body>
+</html>
